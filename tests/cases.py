@@ -4,11 +4,11 @@ from pathlib import Path
 KINDS = ('single', 'ones', 'digit', 'double', 'tail', 'repeat', 'few',
          'zeros', 'stretches', 'caps')
 SIZES = (1, 100000, 100000, 84000, 84000, 100000, 100000, 100000, 100000, 100000)
-SEEDS = {'train': 1234401, 'hold': 9786329}
+SEEDS = {'train': 1234401, 'hold': 9786329, 'fresh': 8165317, 'variant': 3041927}
 ZERO = [i for i in range(10, 501) if '0' in str(i)]
 
 
-def counts(r, kind, n):
+def counts(r, kind, n, variant=False):
     draw = r.randint
     if kind == 'single':
         return [r.choice((1, 9, 100, 9999, 1000000))]
@@ -49,8 +49,9 @@ def counts(r, kind, n):
         rare = (100, 5000, 40)
     elif kind == 'zeros':
         result = [draw(1, 9) for _ in range(n)]
+        fraction = .06 if variant else .2
         for i in r.sample(range(n), n // 20):
-            result[i] = r.choice(ZERO if r.random() < .2 else ZERO[:9])
+            result[i] = r.choice(ZERO if r.random() < fraction else ZERO[:9])
         rare = (1, 4, 8)
     else:
         raise ValueError(kind)
@@ -59,11 +60,11 @@ def counts(r, kind, n):
     return result
 
 
-def make(seed, index):
+def make(seed, index, variant=False):
     kind, n = KINDS[index], SIZES[index]
     r = random.Random(seed * 100 + index)
     for _ in range(100):
-        values = counts(r, kind, n)
+        values = counts(r, kind, n, variant)
         if n == 1 or (497000 <= sum(values) <= 1000000 and 1 in values
                       and any(10 <= v < 100 for v in values) and max(values) >= 100):
             break
@@ -71,13 +72,14 @@ def make(seed, index):
         raise ValueError((kind, seed))
     alphabet = 'abcdefghijklmnopqrstuvwxyz'
     common = ''.join(r.sample(alphabet, 3))
+    share = .95 if variant else .99
     previous = ''
     parts = []
     for count in values:
         if kind == 'repeat' and previous and r.random() < .5:
             letter = previous
         else:
-            pool = common if kind == 'few' and r.random() < .99 else alphabet
+            pool = common if kind == 'few' and r.random() < share else alphabet
             letter = r.choice(pool.replace(previous, ''))
         parts.append(letter + str(count))
         previous = letter
@@ -90,7 +92,7 @@ def dataset(name):
         folder = base / kind
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / 'case.in'
-        path.write_bytes(make(SEEDS[name], i))
+        path.write_bytes(make(SEEDS[name], i, name == 'variant'))
         yield kind, path
 
 

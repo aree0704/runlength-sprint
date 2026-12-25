@@ -4,53 +4,63 @@ from _codecs import charmap_decode
 symbols = b'abcdefghijklmnopqrstuvwxyz0123456789'
 offsets = bytes.maketrans(symbols, bytes(range(9, 243, 9)) + bytes(10))
 values = bytes.maketrans(symbols, b'\xff' * 26 + bytes(range(10)))
+letters = ' ' * 10 + ''.join(chr(i) * 9 for i in range(97, 123))
+counts = bytes(10) + bytes(range(1, 10)) * 26
 
 
 class Runs(dict):
     def __missing__(self, pair):
-        letter, digit = divmod(pair[0] - 10, 9)
-        count = digit + 1
+        code = pair[0]
+        count = counts[code]
         for c in pair[1:]:
             count = count * 10 + c
-        self[pair] = run = chr(97 + letter) * count
+        self[pair] = run = letters[code] * count
         return run
 
 
-def decode(line):
-    # Keep the lists alive until process exit.
-    global pairs, pieces
-    # Add the preceding letter's offset to each first digit, without carries.
-    left = int.from_bytes(line[:-2].translate(offsets), 'little')
-    right = int.from_bytes(line[1:-1].translate(values), 'little')
-    packed = (left + right).to_bytes(len(line) - 2, 'little')
-    cache = Runs()
-    # Sample the density of extra digits. Both paths accept every valid line.
-    if packed.count(b'\xff', 0, 16384) < 8120:
-        pairs = packed.split(b'\xff')
-        pieces = list(map(cache.__getitem__, pairs))
-    else:
-        # Decode uninterrupted spans of one-digit runs in bulk.
-        table = [''] * 10 + [chr(97 + i // 9) * (i % 9 + 1) for i in range(234)]
-        codes = packed.translate(None, b'\xff')
-        marks = codes.translate(bytes(10) + b'\1' * 246)
-        pieces = []
-        start = 0
-        while (end := marks.find(b'\0', start)) >= 0:
-            pieces.append(charmap_decode(codes[start:end-1], 'strict', table)[0])
-            start = end + 1
-            while start < len(codes) and codes[start] < 10:
-                start += 1
-            pieces.append(cache[codes[end-1:start]])
-        pieces.append(charmap_decode(codes[start:], 'strict', table)[0])
-    pieces.append('\n')
-    return ''.join(pieces).encode()
+def decode(line, write):
+    get = Runs().__getitem__
+    digits = line[1:-1].translate(values)
+    # Both paths accept any density of continuation digits.
+    sparse = digits.count(b'\xff', 0, 8192) >= 4020
+    if sparse:
+        table = [c * n for c, n in zip(letters, counts)]
+    start = 0
+    while start < len(digits):
+        # Cut only at a letter. The next block starts with its first digit.
+        end = digits.find(b'\xff', start + 16384)
+        if end < 0:
+            end = len(digits)
+        left = int.from_bytes(line[start:end].translate(offsets), 'little')
+        right = int.from_bytes(digits[start:end], 'little')
+        packed = (left + right).to_bytes(end - start, 'little')
+        start = end + 1
+        if not sparse:
+            write(''.join(map(get, packed.split(b'\xff'))).encode())
+            continue
+
+        # A zero marks a continuation. The sentinel gives a final cut at len(packed).
+        marks = packed.translate(bytes(10) + b'\1' * 246) + b'\1\0'
+        i = 0
+        while i < len(packed):
+            j = marks.index(b'\0', i) - 1
+            write(charmap_decode(packed[i:j:2], 'strict', table)[0].encode())
+            if j == len(packed):
+                break
+            # The first uninterrupted span after a continuation starts at a separator.
+            i = marks.find(b'\1' * 80, j + 1)
+            if i < 0:
+                i = len(packed)
+            write(''.join(map(get, packed[j:i].split(b'\xff'))).encode())
+            i += 1
+    write(b'\n')
 
 
 source = os.getenv('MAKEFUN_INPUT_DIR', '/input')
 dest = os.getenv('MAKEFUN_OUTPUT_DIR', '/output')
 name, = os.listdir(source)
 with open(source + '/' + name, 'rb') as file:
-    result = decode(file.read())
-with open(dest + '/' + name[:-3] + '.out', 'wb') as file:
-    file.write(result)
+    line = file.read()
+with open(dest + '/' + name[:-3] + '.out', 'wb', 65536) as file:
+    decode(line, file.write)
 os._exit(0)

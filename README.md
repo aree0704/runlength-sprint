@@ -1,55 +1,79 @@
-# Run-length decoding with packed byte pairs
+# Run-length decoding in bounded batches
 [![make.fun](https://make.fun/badge/u-anhtan7d123-fastest-run-length-decoder-in-python-3-046114c8.svg)](https://make.fun/bounty/u-anhtan7d123-fastest-run-length-decoder-in-python-3-046114c8)
 [![rank](https://make.fun/badge/u-anhtan7d123-fastest-run-length-decoder-in-python-3-046114c8/aree0704/runlength-sprint/rank.svg)](https://make.fun/bounty/u-anhtan7d123-fastest-run-length-decoder-in-python-3-046114c8/leaderboard)
 [![reward](https://make.fun/badge/u-anhtan7d123-fastest-run-length-decoder-in-python-3-046114c8/aree0704/runlength-sprint/reward.svg)](https://make.fun/bounty/u-anhtan7d123-fastest-run-length-decoder-in-python-3-046114c8)
 
 ## Method
 
-The entry reads the sole input file as bytes. Two translations line up each byte with its predecessor. One integer addition combines all those pairs at once. A letter and its first digit now fit in a single byte. For example, `a2b13` becomes the four byte values `11 255 20 3`. Here 255 separates the runs and 3 continues the count that started with 1.
+The entry reads the sole input file as bytes. It translates letters into separators and digits into numeric values, skipping the first letter and final LF. It cuts this sequence at the first separator at or beyond 16 KiB from the current start, or at the end. A second translation of the original input, one byte earlier, gives each letter an offset and gives each digit zero. One integer addition per batch combines the two translations.
 
-The decoder counts separators in the first 16 KiB. At least 8,120 separators suggest few extra digits. In that case it removes separators and uses the standard library character map decoder on spans of single-digit runs. It handles each longer count separately. Otherwise it splits on 255 and looks up whole runs through a dictionary that expands each distinct pair once. Both paths join ASCII text, append exactly one LF as the final piece, and encode the result. The program closes the output before exiting directly to avoid tearing down the lists.
+For example, `a2b13` becomes the four byte values `11 255 20 3`. Here 255 separates runs and 3 continues the count that started with 1. The dictionary expands a distinct packed pair once and caches the resulting text. Each batch can be joined, encoded and written independently. This bounds the lifetime of the temporary integers, lists and joined text.
+
+If the first 8 KiB contain at least 4,020 separators, the program also looks for spans of single-digit runs. It reads every second byte of such a span and expands it through the standard library character map decoder. A cluster of longer counts goes through the same dictionary as above. The program writes through a 64 KiB binary buffer, appends one LF and closes the file before exiting directly.
 
 ## Why it is exact
 
-Number the letters from 0 through 25. Each translated position has one of three forms.
+Number the letters from 0 through 25. At each position the original adjacent bytes determine the sum.
 
 | Original adjacent bytes | Packed value |
 |---|---|
 | Letter i and first digit d | 9(i + 1) + d, from 10 through 243 |
-| Two digits | Value of the second digit, from 0 through 9 |
+| Two digits | The second digit, from 0 through 9 |
 | Digit and letter | 255 |
 
-No sum carries into another byte. Specifying the exact output width preserves even a final zero. The shifted slices omit the LF and the first letter still contributes its offset to the first digit. Subtracting 10 from a start code and dividing by 9 recovers the letter index and first digit minus one as quotient and remainder. Each continuation multiplies the count by ten and adds its digit.
+No sum carries into another byte. The exact output width preserves zero bytes, including trailing zeros. At a batch cut, the separator is skipped but its original letter supplies the next batch's first offset. Thus every pair is complete, including consecutive runs with the same letter.
 
-A start code always identifies a fresh run, including adjacent runs of the same letter. After removing separators the ranges still distinguish starts from continuations. In the character map path the first continuation marks the preceding start as the end of the bulk span, excluded from that span. The dictionary handles that start and all its continuations together. Sampling affects only which equivalent path runs.
+A start code indexes the original letter and first digit. Each continuation multiplies the count by ten and adds its digit. In the optional span search, a zero mark identifies a continuation and the preceding byte starts that multi-digit run. The sentinel makes the final cut fall at the end of the batch. After a continuation the first stretch of 80 non-continuation marks starts on a separator. If there is no such stretch, the dictionary decodes the remainder. These choices affect cost only.
 
-## CPU measurements
+## Whole-process CPU measurements
 
-Milliseconds of user plus system CPU, mean ± approximate 95% confidence interval. Each set has ten synthetic lines totaling 868,001 pairs. The holdout seed was reserved until the entry was fixed. The plain baseline in `lab/plainmap.py` separates letters and counts, then uses built-in integer conversion and multiplication via map. Both programs use early exit.
+Mean net CPU milliseconds ± approximate 95% confidence interval. Positive savings favor this revision. The ten lines per set contain 868,001 pairs. All measurements use CPython 3.13.18 on CPU 3 with one warm-up and 240 timed rounds per set.
 
-| Kind | Entry train | Plain train | Entry holdout | Plain holdout |
+| Set | Seed | This revision | lab/first.py | Paired saving |
 |---|---:|---:|---:|---:|
-| Single | -0.50 ± 0.06 | -0.83 ± 0.06 | -0.45 ± 0.10 | -0.82 ± 0.06 |
-| Mostly ones | 5.72 ± 0.06 | 9.64 ± 0.10 | 5.67 ± 0.08 | 9.57 ± 0.12 |
-| One digit | 3.63 ± 0.08 | 13.00 ± 0.09 | 3.60 ± 0.06 | 12.95 ± 0.12 |
-| Two digits | 8.52 ± 0.10 | 14.53 ± 0.10 | 8.59 ± 0.11 | 14.36 ± 0.10 |
-| Long tail | 6.94 ± 0.12 | 10.73 ± 0.13 | 6.93 ± 0.12 | 10.56 ± 0.13 |
-| Repeated letters | 3.57 ± 0.12 | 12.52 ± 0.18 | 3.50 ± 0.08 | 12.44 ± 0.15 |
-| Few letters | 7.14 ± 0.08 | 14.93 ± 0.15 | 7.06 ± 0.12 | 14.76 ± 0.11 |
-| Zeros | 6.54 ± 0.12 | 13.96 ± 0.12 | 6.50 ± 0.12 | 14.00 ± 0.13 |
-| Stretches | 7.26 ± 0.10 | 12.61 ± 0.10 | 6.87 ± 0.10 | 12.32 ± 0.08 |
-| Both caps | 4.73 ± 0.10 | 13.58 ± 0.10 | 4.74 ± 0.08 | 13.49 ± 0.17 |
-| **Sum** | **53.56 ± 0.39** | **114.67 ± 0.52** | **53.00 ± 0.45** | **113.65 ± 0.54** |
+| Train | 1234401 | 41.12 ± 0.23 | 53.53 ± 0.24 | 12.41 ± 0.19 |
+| Holdout | 9786329 | 40.96 ± 0.25 | 53.17 ± 0.23 | 12.21 ± 0.20 |
+| Fresh | 8165317 | 41.85 ± 0.19 | 54.52 ± 0.20 | 12.67 ± 0.18 |
+| Variant | 3041927 | 42.98 ± 0.39 | 53.44 ± 0.51 | 10.47 ± 0.26 |
+| Matched control | 3041927 | 43.87 ± 0.70 | 54.35 ± 0.70 | 10.48 ± 0.65 |
 
-The paired margin below half the baseline was 3.78 ± 0.28 ms on train and 3.83 ± 0.25 ms on holdout. For the public practice and full-size cases, 30 rounds gave 5.17 ± 0.09 ms and 4.73 ± 0.08 ms respectively.
+The three original-distribution means for train, holdout and fresh are below the 42 ms target. The fresh interval extends to 42.04 ms. Both runs of seed 3041927 missed the target. The stretches line in that seed had 4,017 separators in the sample, three below the cutoff. It used the dictionary throughout. The entry was frozen before confirmation.
 
-Local CPython 3.13.18 ran on CPU 3 with one warm-up and 100 timed rounds per synthetic set. Each case used fresh processes in alternating A/null/B and B/null/A order. The parent collected whole-process usage with wait4 and checked each answer outside the timing. The null script used 92.65 ± 0.54 ms and 92.47 ± 0.53 ms per ten cases. Subtracting it can give a negative net time on the smallest case because early exit saves more than decoding costs.
+Each cell below shows **this revision / first** in ms. Negative net readings on short lines arise because early exit can save more time than the decoding takes.
 
-Intervals use the variation across rounds with Student's t critical values. Totals and paired differences are calculated per round before estimating uncertainty. The intervals describe machine noise on fixed lines. They do not account for differences in hidden inputs, grader hardware, Python build or the contest's trimmed scoring. [Experiment results and generator assumptions](NOTES.md) give the individual alternatives.
+| Kind | Train | Holdout | Fresh |
+|---|---:|---:|---:|
+| Single | -0.45±0.05 / -0.51±0.04 | -0.43±0.06 / -0.51±0.07 | 0.50±0.05 / 0.85±0.05 |
+| Mostly ones | 4.75±0.07 / 5.76±0.06 | 4.76±0.08 / 5.77±0.06 | 4.76±0.07 / 5.76±0.05 |
+| One digit | 2.76±0.06 / 3.62±0.06 | 2.71±0.08 / 3.64±0.07 | 2.72±0.04 / 3.63±0.05 |
+| Two digits | 6.09±0.05 / 8.57±0.10 | 6.10±0.09 / 8.57±0.07 | 6.07±0.06 / 8.48±0.06 |
+| Long tail | 5.96±0.06 / 6.93±0.05 | 6.07±0.06 / 6.94±0.06 | 5.98±0.07 / 6.79±0.05 |
+| Repeated letters | 2.77±0.06 / 3.45±0.04 | 2.81±0.08 / 3.51±0.07 | 2.70±0.06 / 3.50±0.06 |
+| Few letters | 5.80±0.06 / 7.16±0.06 | 5.73±0.07 / 7.10±0.08 | 5.72±0.06 / 7.16±0.06 |
+| Zeros | 5.25±0.04 / 6.54±0.05 | 5.28±0.05 / 6.57±0.09 | 5.27±0.07 / 6.64±0.05 |
+| Stretches | 4.40±0.05 / 7.18±0.05 | 4.14±0.07 / 6.85±0.04 | 4.32±0.05 / 7.00±0.04 |
+| Both caps | 3.79±0.06 / 4.82±0.07 | 3.78±0.07 / 4.74±0.05 | 3.82±0.04 / 4.72±0.05 |
+
+| Kind | Variant | Matched control |
+|---|---:|---:|
+| Single | -0.47±0.06 / -0.52±0.06 | -0.52±0.11 / -0.52±0.18 |
+| Mostly ones | 4.82±0.08 / 6.02±0.11 | 4.82±0.11 / 6.25±0.22 |
+| One digit | 2.86±0.11 / 3.76±0.13 | 2.89±0.13 / 3.67±0.14 |
+| Two digits | 6.22±0.12 / 8.54±0.12 | 6.26±0.13 / 8.70±0.17 |
+| Long tail | 6.18±0.10 / 7.11±0.11 | 6.34±0.22 / 7.16±0.18 |
+| Repeated letters | 2.74±0.07 / 3.50±0.09 | 2.81±0.13 / 3.51±0.13 |
+| Few letters | 5.88±0.14 / 7.26±0.14 | 5.93±0.23 / 7.29±0.16 |
+| Zeros | 5.16±0.19 / 6.23±0.13 | 5.41±0.15 / 6.61±0.09 |
+| Stretches | 5.76±0.07 / 6.74±0.08 | 5.91±0.13 / 6.89±0.18 |
+| Both caps | 3.82±0.07 / 4.82±0.09 | 4.02±0.16 / 4.81±0.10 |
+
+Tests alternate A/null/B and B/null/A per case and round. The parent uses wait4 to collect whole-process user and system CPU, subtracts the adjacent null result and checks the output separately. Totals and paired differences are computed within each round before estimating Student's t intervals. These intervals describe local timing noise on fixed inputs. The grader's hardware, Python build, sealed data and trimmed scoring can change the outcome. See [NOTES.md](NOTES.md) for the experiments and generator assumptions.
+
+In 60 paired rounds on the two long public cases, practice took 4.32 ± 0.06 ms against 5.25 ± 0.06 ms, and full size took 3.87 ± 0.08 ms against 4.77 ± 0.06 ms.
 
 ## Running the tests
 
-Use Linux with taskset. Set PY to the Python 3.13 executable and KIT to the official kit directory. Run from the repository root. Choose an available CPU if CPU 3 is unavailable.
+Set PY to the Python 3.13 executable and KIT to the official kit directory. Run from the repository root on Linux with taskset. Choose a permitted CPU if CPU 3 is unavailable.
 
 ```sh
 mkdir -p tests/examples/input tests/examples/reference
@@ -58,15 +82,18 @@ cp "$KIT"/examples/reference/*.out tests/examples/reference/
 "$PY" tests/run_public.py
 "$PY" tests/verify.py main.py lab/*.py
 "$PY" tests/files.py main.py lab/*.py
-"$PY" tests/boundaries.py
-"$PY" tests/bench.py --cpu 3
-"$PY" tests/bench.py --cpu 3 --data hold
+"$PY" tests/boundaries.py main.py lab/*.py
+for data in train hold fresh variant
+do
+    "$PY" tests/bench.py --cpu 3 --data "$data" -n 240
+done
+"$PY" tests/matched.py 3
 taskset -c 3 "$PY" tests/costs.py
 ```
 
-The public runner creates a fresh input directory per case and publishes checked outputs to MAKEFUN_OUTPUT_DIR or `out/`. The entry itself uses MAKEFUN_INPUT_DIR and MAKEFUN_OUTPUT_DIR with defaults `/input` and `/output`. Its invocation is `"$PY" -P -s main.py`.
+The entry runs as `"$PY" -P -s main.py`. It reads MAKEFUN_INPUT_DIR and MAKEFUN_OUTPUT_DIR with defaults `/input` and `/output`. The public runner creates a fresh input directory per case and publishes checked outputs to MAKEFUN_OUTPUT_DIR or `out/`.
 
-All 13 programs passed six public cases, seven edge cases, 200,000 randomized short lines and 300 generated lines each. A further 306 cases per program ran through the file interface in 3,978 separate processes. The final entry also passed 324 targeted boundary cases. All comparisons included the final LF. No differences were observed.
+All 12 retained programs passed six public examples, seven edge cases, 200,000 randomized short lines and 300 generated lines each. Another 306 lines per program ran in 3,672 separate processes. All programs also passed 879 boundary cases each. Comparisons include the single final LF. No differences were observed.
 
 ## Licence
 

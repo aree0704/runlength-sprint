@@ -6,7 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from cases import dataset
+from cases import SEEDS, dataset
 from plain import decode
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +34,7 @@ def interval(samples):
 
 
 def report(label, rows):
-    cols = [[n, a - n, b - n, a - b, a - (b + n) / 2] for a, b, n in rows]
+    cols = [[n, a - n, b - n, a - b] for a, b, n in rows]
     print(f'{label:10}', ' '.join('%8.1f±%-6.1f' % interval(col) for col in zip(*cols)))
 
 
@@ -65,7 +65,7 @@ def run(args):
             if iteration >= 0:
                 totals.append(sums)
     print('microseconds, means ± 95% CI')
-    print('kind          null              A-net            B-net             A-B           A-halfB')
+    print('kind          null              A-net            B-net             A-B')
     for name, samples in rows.items():
         report(name, samples)
     report('sum', totals)
@@ -74,10 +74,10 @@ def run(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('a', type=Path, nargs='?', default=ROOT / 'main.py')
-    parser.add_argument('b', type=Path, nargs='?', default=ROOT / 'lab/plainmap.py')
+    parser.add_argument('b', type=Path, nargs='?', default=ROOT / 'lab/first.py')
     parser.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
-    parser.add_argument('--data', choices=['train', 'hold'], default='train')
-    parser.add_argument('-n', '--rounds', type=int, default=100)
+    parser.add_argument('--data', choices=list(SEEDS), default='train')
+    parser.add_argument('-n', '--rounds', type=int, default=150)
     args = parser.parse_args()
     if args.rounds < 2:
         parser.error('At least two rounds are needed for an interval')

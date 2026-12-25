@@ -1,3 +1,4 @@
+import inspect
 import random
 import sys
 from pathlib import Path
@@ -12,7 +13,16 @@ def load(path):
     assert marker, path
     namespace = {}
     exec(compile(source, str(path), 'exec'), namespace)
-    return namespace['decode']
+    function = namespace['decode']
+    if inspect.isgeneratorfunction(function):
+        return lambda line: ''.join(function(line)).encode()
+    if 'write' in inspect.signature(function).parameters:
+        def collect(line):
+            chunks = []
+            function(line, chunks.append)
+            return b''.join(chunks)
+        return collect
+    return function
 
 
 def small():
