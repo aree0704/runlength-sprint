@@ -57,7 +57,8 @@ def run(args):
                     times[j] = timed(programs[j], env)
                     sums[j] += times[j]
                     if j != 2:
-                        if answer.read_bytes() != expected:
+                        actual = answer.read_bytes()
+                        if 0 in actual or actual != expected:
                             raise ValueError((programs[j], name))
                         answer.unlink()
                 if iteration >= 0:
@@ -74,10 +75,11 @@ def run(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('a', type=Path, nargs='?', default=ROOT / 'main.py')
-    parser.add_argument('b', type=Path, nargs='?', default=ROOT / 'lab/first.py')
+    parser.add_argument('b', type=Path, nargs='?', default=ROOT / 'lab/second.py')
     parser.add_argument('--cpu', type=int, default=min(os.sched_getaffinity(0)))
+    SEEDS['new'] = 61390721
     parser.add_argument('--data', choices=list(SEEDS), default='train')
-    parser.add_argument('-n', '--rounds', type=int, default=150)
+    parser.add_argument('-n', '--rounds', type=int, default=160)
     args = parser.parse_args()
     if args.rounds < 2:
         parser.error('At least two rounds are needed for an interval')

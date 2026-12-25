@@ -14,12 +14,10 @@ def load(path):
     namespace = {}
     exec(compile(source, str(path), 'exec'), namespace)
     function = namespace['decode']
-    if inspect.isgeneratorfunction(function):
-        return lambda line: ''.join(function(line)).encode()
     if 'write' in inspect.signature(function).parameters:
         def collect(line):
             chunks = []
-            function(line, chunks.append)
+            function(line, lambda data: chunks.append(bytes(data)))
             return b''.join(chunks)
         return collect
     return function
@@ -46,6 +44,8 @@ def check(data, programs):
     expected = decode(data)
     for path, func in programs:
         answer = func(data)
+        if 0 in answer:
+            raise AssertionError((path, 'NUL padding', answer.index(0), data[:100]))
         if answer != expected or not isinstance(answer, bytes):
             raise AssertionError((path, data[:100], len(answer), len(expected)))
 

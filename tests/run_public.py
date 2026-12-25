@@ -33,7 +33,7 @@ def run(program):
                 subprocess.run([sys.executable, '-P', '-s', program], cwd=work,
                                env=env, check=True, timeout=1.3)
                 actual = (dest / name).read_bytes()
-                passed = actual == (EXAMPLES / 'reference' / name).read_bytes()
+                passed = 0 not in actual and actual == (EXAMPLES / 'reference' / name).read_bytes()
                 if passed:
                     try:
                         os.replace(dest / name, output / name)

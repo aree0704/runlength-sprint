@@ -25,7 +25,8 @@ def exercise(programs):
             for program in programs:
                 subprocess.run([sys.executable, '-P', '-s', program], cwd=temp,
                                env=env, timeout=1.3, check=True)
-                if answer.read_bytes() != expected:
+                actual = answer.read_bytes()
+                if 0 in actual or actual != expected:
                     raise ValueError((program, i))
                 answer.unlink()
                 assert not any(output.iterdir())
@@ -38,7 +39,6 @@ def lines():
     for seed in range(30, 60):
         for index in range(len(KINDS)):
             yield make(seed, index)
-    # Sparse prefix followed by dense counts, and the reverse order.
     dense = b'z10' * 45000 + b'a100' * 2000
     sparse = b'z9' * 30000
     yield sparse + dense + b'\n'
@@ -47,6 +47,10 @@ def lines():
     yield b'a999999a1\n'
     yield b'z1' * 8192 + b'z1z99z999z9999z99999z800000\n'
     yield b'a1' * 8192 + b'a991808\n'
+    for count in (4999, 5000, 5001, 19999, 20000, 20001, 80001, 320001):
+        pair = b's' + str(count).encode()
+        yield b'z10' * 100 + pair + b'a1' * 3000 + b'\n'
+        yield b's1' * 2048 + pair + b'\n'
 
 
 if __name__ == '__main__':
