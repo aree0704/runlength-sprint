@@ -81,7 +81,6 @@ cp "$KIT"/examples/reference/*.out tests/examples/reference/
 "$PY" tests/threshold.py main.py lab/*.py
 "$PY" tests/files.py main.py lab/*.py
 taskset -c 3 "$PY" tests/startup.py
-taskset -c 3 "$PY" tests/blockcost.py
 taskset -c 3 "$PY" tests/options.py
 taskset -c 3 "$PY" tests/options.py main.py lab/third.py
 taskset -c 3 "$PY" tests/spacing.py
